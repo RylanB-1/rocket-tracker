@@ -6,7 +6,12 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
@@ -35,6 +40,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
     private PreviewView previewView;
     private TextView angleText;
+    private TextView networkStatusText;
+    private TextView triangulationText;
     private SensorManager sensorManager;
     private Sensor accelerometer;
     private Sensor magnetometer;
@@ -51,6 +58,11 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
     private float[] rayDirection = new float[3];
 
+    private NetworkManager networkManager;
+    private Triangulator triangulator;
+    private Handler dataBroadcastHandler;
+    private boolean isNetworkActive = false;
+
     static {
         if (!OpenCVLoader.initDebug()) {
             Log.e(TAG, "OpenCV initialization failed");
@@ -66,6 +78,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         previewView = findViewById(R.id.previewView);
         angleText = findViewById(R.id.angleText);
+        networkStatusText = findViewById(R.id.networkStatusText);
+        triangulationText = findViewById(R.id.triangulationText);
 
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
@@ -73,8 +87,124 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         cameraExecutor = Executors.newSingleThreadExecutor();
 
+        networkManager = new NetworkManager();
+        networkManager.setListener(networkListener);
+
+        triangulator = new Triangulator();
+
+        dataBroadcastHandler = new Handler(Looper.getMainLooper());
+        dataBroadcastHandler.postDelayed(broadcastRunnable, 100);
+
+        setupNetworkButtons();
+
         startCamera();
     }
+
+    private void setupNetworkButtons() {
+        LinearLayout networkLayout = new LinearLayout(this);
+        networkLayout.setOrientation(LinearLayout.HORIZONTAL);
+        networkLayout.setPadding(16, 16, 16, 16);
+
+        EditText codeInput = new EditText(this);
+        codeInput.setHint("4-digit code");
+        codeInput.setWidth(300);
+
+        Button hostButton = new Button(this);
+        hostButton.setText("Host");
+        hostButton.setOnClickListener(v -> {
+            networkManager.startHost();
+            isNetworkActive = true;
+        });
+
+        Button joinButton = new Button(this);
+        joinButton.setText("Join");
+        joinButton.setOnClickListener(v -> {
+            String code = codeInput.getText().toString().trim();
+            if (code.length() == 4) {
+                networkManager.joinWithCode(code);
+                isNetworkActive = true;
+            } else {
+                networkStatusText.setText("Enter a 4-digit code");
+            }
+        });
+
+        Button disconnectButton = new Button(this);
+        disconnectButton.setText("Disconnect");
+        disconnectButton.setOnClickListener(v -> {
+            networkManager.stopAll();
+            isNetworkActive = false;
+            networkStatusText.setText("Disconnected");
+        });
+
+        networkLayout.addView(codeInput);
+        networkLayout.addView(hostButton);
+        networkLayout.addView(joinButton);
+        networkLayout.addView(disconnectButton);
+
+        LinearLayout mainLayout = findViewById(R.id.mainLayout);
+        mainLayout.addView(networkLayout, 0);
+    }
+
+    private final Runnable broadcastRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isNetworkActive && networkManager.isConnected()) {
+                TrackingData data = new TrackingData(
+                        networkManager.getDeviceId(),
+                        rocketDetected,
+                        rayDirection,
+                        azimuth,
+                        pitch,
+                        roll
+                );
+                networkManager.broadcastTrackingData(data);
+
+                float[] position = triangulator.getTriangulatedPosition();
+                updateTriangulationDisplay(position);
+            }
+            dataBroadcastHandler.postDelayed(this, 100);
+        }
+    };
+
+    private void updateTriangulationDisplay(float[] position) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Network:\n");
+
+        int connected = triangulator.getConnectedCount();
+        sb.append(String.format("Connected: %d\n", connected));
+
+        if (position != null) {
+            sb.append("\nTriangulated Position:\n");
+            sb.append(String.format("X: %.2f m\n", position[0]));
+            sb.append(String.format("Y: %.2f m\n", position[1]));
+            sb.append(String.format("Z: %.2f m", position[2]));
+            triangulationText.setText(sb.toString());
+        } else {
+            triangulationText.setText(sb.toString() + "\nWaiting for more observers...");
+        }
+    }
+
+    private NetworkManager.TrackingDataListener networkListener = new NetworkManager.TrackingDataListener() {
+        @Override
+        public void onTrackingDataReceived(TrackingData data) {
+            triangulator.addTrackingData(data);
+        }
+
+        @Override
+        public void onClientConnected(String clientId) {
+            runOnUiThread(() -> networkStatusText.append("\nClient connected: " + clientId));
+        }
+
+        @Override
+        public void onClientDisconnected(String clientId) {
+            runOnUiThread(() -> networkStatusText.append("\nClient disconnected: " + clientId));
+        }
+
+        @Override
+        public void onConnectionStatusChanged(boolean connected, String status) {
+            runOnUiThread(() -> networkStatusText.setText(status));
+        }
+    };
 
     private void startCamera() {
         ListenableFuture<ProcessCameraProvider> cameraProviderFuture =
@@ -153,6 +283,13 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     protected void onPause() {
         super.onPause();
         sensorManager.unregisterListener(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        networkManager.stopAll();
+        dataBroadcastHandler.removeCallbacks(broadcastRunnable);
     }
 
     @Override
