@@ -1,6 +1,10 @@
 package com.example.helloworld;
 
+import android.Manifest;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -21,6 +25,7 @@ import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.opencv.android.OpenCVLoader;
@@ -37,6 +42,7 @@ import java.util.concurrent.Executors;
 
 public class TrackingActivity extends AppCompatActivity implements SensorEventListener {
     private static final String TAG = "TrackingActivity";
+    private static final int GPS_PERMISSION_REQUEST = 1001;
 
     private PreviewView previewView;
     private TextView angleText;
@@ -55,6 +61,7 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     private ExecutorService cameraExecutor;
     private int[] rocketPosition = new int[2];
     private boolean rocketDetected = false;
+    private boolean userConfirmedRocket = false;
 
     private float[] rayDirection = new float[3];
 
@@ -62,6 +69,15 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     private Triangulator triangulator;
     private Handler dataBroadcastHandler;
     private boolean isNetworkActive = false;
+
+    private KalmanTracker kalmanTracker;
+    private MotionDetector motionDetector;
+    private GPSTracker gpsTracker;
+    private double currentLat = 0;
+    private double currentLon = 0;
+    private double currentAlt = 0;
+    private float currentVelX = 0;
+    private float currentVelY = 0;
 
     static {
         if (!OpenCVLoader.initDebug()) {
@@ -92,12 +108,91 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         triangulator = new Triangulator();
 
+        kalmanTracker = new KalmanTracker();
+        motionDetector = new MotionDetector();
+        motionDetector.setListener(motionListener);
+
+        gpsTracker = new GPSTracker(this);
+        gpsTracker.setListener(locationListener);
+        requestGPSPermission();
+
         dataBroadcastHandler = new Handler(Looper.getMainLooper());
         dataBroadcastHandler.postDelayed(broadcastRunnable, 100);
 
         setupNetworkButtons();
 
         startCamera();
+    }
+
+    private void requestGPSPermission() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, GPS_PERMISSION_REQUEST);
+        } else {
+            gpsTracker.startTracking();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == GPS_PERMISSION_REQUEST) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                gpsTracker.startTracking();
+            } else {
+                Log.w(TAG, "GPS permission denied");
+            }
+        }
+    }
+
+    private final GPSTracker.LocationUpdateListener locationListener = new GPSTracker.LocationUpdateListener() {
+        @Override
+        public void onLocationUpdate(double lat, double lon, double alt) {
+            currentLat = lat;
+            currentLon = lon;
+            currentAlt = alt;
+        }
+    };
+
+    private final MotionDetector.MotionListener motionListener = new MotionDetector.MotionListener() {
+        @Override
+        public void onMotionDetected(float x, float y, float vx, float vy, long timestamp) {
+            runOnUiThread(() -> {
+                if (!userConfirmedRocket) {
+                    showRocketConfirmationDialog(x, y);
+                } else {
+                    kalmanTracker.update(x, y, timestamp);
+                    float[] pos = kalmanTracker.getPosition();
+                    float[] vel = kalmanTracker.getVelocity();
+                    rocketPosition[0] = (int) pos[0];
+                    rocketPosition[1] = (int) pos[1];
+                    currentVelX = vel[0];
+                    currentVelY = vel[1];
+                }
+            });
+        }
+    };
+
+    private void showRocketConfirmationDialog(float x, float y) {
+        if (rocketDetected) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Rocket Detected")
+                .setMessage("Motion detected at position (" + String.format("%.0f", x) + ", " + String.format("%.0f", y) + "). Is this a rocket?")
+                .setPositiveButton("Yes", (dialog, which) -> {
+                    userConfirmedRocket = true;
+                    rocketDetected = true;
+                    kalmanTracker.init(x, y, System.currentTimeMillis());
+                    Log.d(TAG, "User confirmed rocket tracking");
+                })
+                .setNegativeButton("No", (dialog, which) -> {
+                    userConfirmedRocket = false;
+                    rocketDetected = false;
+                    kalmanTracker.stop();
+                    Log.d(TAG, "User rejected motion as rocket");
+                })
+                .setOnDismissListener(dialog -> {
+                })
+                .show();
     }
 
     private void setupNetworkButtons() {
@@ -155,7 +250,12 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
                         rayDirection,
                         azimuth,
                         pitch,
-                        roll
+                        roll,
+                        currentLat,
+                        currentLon,
+                        currentAlt,
+                        currentVelX,
+                        currentVelY
                 );
                 networkManager.broadcastTrackingData(data);
 
@@ -235,35 +335,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     }
 
     private void analyzeFrame(ImageProxy image) {
-        Mat mat = new Mat();
-        Utils.bitmapToMat(bitmapFromImage(image), mat);
-
-        Imgproc.cvtColor(mat, mat, Imgproc.COLOR_RGBA2RGB);
-
-        Mat hsv = new Mat();
-        Imgproc.cvtColor(mat, hsv, Imgproc.COLOR_RGB2HSV);
-
-        Scalar lowerWhite = new Scalar(0, 0, 200);
-        Scalar upperWhite = new Scalar(180, 50, 255);
-        Mat mask = new Mat();
-        Core.inRange(hsv, lowerWhite, upperWhite, mask);
-
-        Mat hierarchy = new Mat();
-        List<MatOfPoint> contours = new java.util.ArrayList<>();
-        Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE);
-
-        rocketDetected = false;
-        for (MatOfPoint contour : contours) {
-            double area = Imgproc.contourArea(contour);
-            if (area > 500) {
-                org.opencv.core.Rect rect = Imgproc.boundingRect(contour);
-                rocketPosition[0] = rect.x + rect.width / 2;
-                rocketPosition[1] = rect.y + rect.height / 2;
-                rocketDetected = true;
-                break;
-            }
-        }
-
+        Bitmap bitmap = bitmapFromImage(image);
+        motionDetector.processFrame(bitmap, System.currentTimeMillis());
         image.close();
     }
 
