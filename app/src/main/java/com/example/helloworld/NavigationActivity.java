@@ -8,27 +8,40 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.location.Location;
 import android.location.LocationListener;
-import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MenuItem;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.card.MaterialCardView;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class NavigationActivity extends AppCompatActivity implements LocationListener {
     private static final String TAG = "NavigationActivity";
 
     private MapView mapView;
-    private TextView infoText;
+    private TextView myPositionText;
+    private TextView observersText;
+    private TextView rocketsCountText;
+    private TextView speedText;
+    private TextView connectionStatusText;
+    private View connectionIndicator;
+    private BottomNavigationView bottomNav;
+    private FrameLayout mapContainer;
+    private MaterialCardView infoCard;
+    private MaterialCardView networkCard;
+
     private GPSTracker gpsTracker;
     private NetworkManager networkManager;
     private Handler updateHandler;
@@ -38,14 +51,9 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
     private double myLon = 0;
     private double myAlt = 0;
 
-    private float[] rocketPosition;
+    private Map<String, RocketInfo> rockets = new HashMap<>();
     private long rocketLastUpdate = 0;
     private static final long ROCKET_TIMEOUT_MS = 5000;
-
-    private float[] rocketVelocity = new float[3];
-    private List<float[]> positionHistory = new ArrayList<>();
-    private List<Long> timeHistory = new ArrayList<>();
-    private static final int HISTORY_SIZE = 10;
 
     private List<TrackingData> allObservers = new ArrayList<>();
     private ConcurrentHashMap<String, long[]> observerTimestamps = new ConcurrentHashMap<>();
@@ -54,22 +62,36 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_navigation);
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-
-        infoText = new TextView(this);
-        infoText.setPadding(16, 16, 16, 16);
-        infoText.setText("Initializing...");
-        layout.addView(infoText);
+        mapContainer = findViewById(R.id.mapContainer);
+        infoCard = findViewById(R.id.infoCard);
+        networkCard = findViewById(R.id.networkCard);
+        myPositionText = findViewById(R.id.myPositionText);
+        observersText = findViewById(R.id.observersText);
+        rocketsCountText = findViewById(R.id.rocketsCountText);
+        speedText = findViewById(R.id.speedText);
+        connectionStatusText = findViewById(R.id.connectionStatusText);
+        connectionIndicator = findViewById(R.id.connectionIndicator);
+        bottomNav = findViewById(R.id.bottomNav);
 
         mapView = new MapView(this);
-        mapView.setLayoutParams(new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-        layout.addView(mapView);
+        mapContainer.addView(mapView);
 
-        setContentView(layout);
+        bottomNav.setOnItemSelectedListener(item -> {
+            int itemId = item.getItemId();
+            if (itemId == R.id.nav_map) {
+                showMapView();
+                return true;
+            } else if (itemId == R.id.nav_list) {
+                showRocketsList();
+                return true;
+            } else if (itemId == R.id.nav_settings) {
+                showSettings();
+                return true;
+            }
+            return false;
+        });
 
         gpsTracker = new GPSTracker(this);
         gpsTracker.setListener(loc -> {
@@ -93,6 +115,18 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
         updateHandler.post(updateRunnable);
     }
 
+    private void showMapView() {
+        mapContainer.setVisibility(View.VISIBLE);
+    }
+
+    private void showRocketsList() {
+        // Could show a list of rockets in a bottom sheet
+    }
+
+    private void showSettings() {
+        // Could show settings in a bottom sheet
+    }
+
     private void requestGPSPermission() {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 1001);
@@ -110,79 +144,107 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
     }
 
     private void updateDisplay() {
-        StringBuilder sb = new StringBuilder();
-        sb.append(String.format("My Position: %.6f, %.6f\n", myLat, myLon));
+        runOnUiThread(() -> {
+            if (myLat != 0 && myLon != 0) {
+                myPositionText.setText(String.format("%.6f, %.6f", myLat, myLon));
+            } else {
+                myPositionText.setText("Acquiring GPS...");
+            }
 
-        if (rocketPosition != null && System.currentTimeMillis() - rocketLastUpdate < ROCKET_TIMEOUT_MS) {
-            sb.append(String.format("Rocket: %.6f, %.6f, %.1fm\n", rocketPosition[0], rocketPosition[1], rocketPosition[2]));
-            double speed = Math.sqrt(rocketVelocity[0]*rocketVelocity[0] + rocketVelocity[1]*rocketVelocity[1] + rocketVelocity[2]*rocketVelocity[2]);
-            sb.append(String.format("Speed: %.1f m/s\n", speed));
-        } else {
-            sb.append("Rocket: Unknown\n");
-        }
+            int activeRockets = 0;
+            float totalSpeed = 0;
+            long now = System.currentTimeMillis();
+            
+            for (RocketInfo rocket : rockets.values()) {
+                if (now - rocket.lastUpdate < ROCKET_TIMEOUT_MS) {
+                    activeRockets++;
+                    totalSpeed += rocket.speed;
+                }
+            }
 
-        sb.append(String.format("Observers: %d", allObservers.size()));
-        infoText.setText(sb.toString());
+            rocketsCountText.setText(activeRockets + " tracked");
+            
+            if (activeRockets > 0) {
+                speedText.setText(String.format("%.1f m/s", totalSpeed / activeRockets));
+            } else {
+                speedText.setText("-- m/s");
+            }
 
-        mapView.updatePositions(myLat, myLon, rocketPosition, rocketVelocity, allObservers);
+            observersText.setText(String.valueOf(allObservers.size()));
+
+            mapView.updatePositions(myLat, myLon, rockets, allObservers);
+        });
     }
 
     private final NetworkManager.TrackingDataListener networkListener = new NetworkManager.TrackingDataListener() {
         @Override
         public void onTrackingDataReceived(TrackingData data) {
-            if (data.rocketDetected) {
-                float[] newPos = new float[]{(float) data.latitude, (float) data.longitude, (float) data.altitude};
-                long now = System.currentTimeMillis();
+            if (data.rocketDetected && data.rocketId != null) {
+                runOnUiThread(() -> {
+                    RocketInfo rocket = rockets.get(data.rocketId);
+                    if (rocket == null) {
+                        rocket = new RocketInfo(data.rocketId);
+                        rockets.put(data.rocketId, rocket);
+                    }
 
-                synchronized (observersLock) {
-                    if (rocketPosition != null && !positionHistory.isEmpty()) {
-                        long prevTime = timeHistory.get(timeHistory.size() - 1);
+                    float[] newPos = new float[]{(float) data.latitude, (float) data.longitude, (float) data.altitude};
+                    long now = System.currentTimeMillis();
+
+                    if (rocket.position != null && rocket.positionHistory.size() > 0) {
+                        long prevTime = rocket.timeHistory.get(rocket.timeHistory.size() - 1);
                         double dt = (now - prevTime) / 1000.0;
                         if (dt > 0.01) {
-                            float[] vel = new float[]{
-                                (float) ((newPos[0] - rocketPosition[0]) / dt * 111320),
-                                (float) ((newPos[1] - rocketPosition[1]) / dt * 111320 * Math.cos(Math.toRadians(rocketPosition[0]))),
-                                (float) ((newPos[2] - rocketPosition[2]) / dt)
-                            };
-                            rocketVelocity[0] = (rocketVelocity[0] * 0.7f + vel[0] * 0.3f);
-                            rocketVelocity[1] = (rocketVelocity[1] * 0.7f + vel[1] * 0.3f);
-                            rocketVelocity[2] = (rocketVelocity[2] * 0.7f + vel[2] * 0.3f);
+                            rocket.velocity[0] = (float) ((newPos[0] - rocket.position[0]) / dt * 111320);
+                            rocket.velocity[1] = (float) ((newPos[1] - rocket.position[1]) / dt * 111320 * Math.cos(Math.toRadians(rocket.position[0])));
+                            rocket.velocity[2] = (float) ((newPos[2] - rocket.position[2]) / dt);
                         }
                     }
 
-                    rocketPosition = newPos;
-                    rocketLastUpdate = now;
-
-                    positionHistory.add(newPos);
-                    timeHistory.add(now);
-                    while (positionHistory.size() > HISTORY_SIZE) {
-                        positionHistory.remove(0);
-                        timeHistory.remove(0);
+                    rocket.position = newPos;
+                    rocket.lastUpdate = now;
+                    rocket.positionHistory.add(newPos);
+                    rocket.timeHistory.add(now);
+                    while (rocket.positionHistory.size() > 10) {
+                        rocket.positionHistory.remove(0);
+                        rocket.timeHistory.remove(0);
                     }
-                }
 
-                observerTimestamps.put(data.deviceId, new long[]{System.currentTimeMillis(), data.timestamp});
-                synchronized (observersLock) {
-                    allObservers.add(data);
-                }
+                    observerTimestamps.put(data.deviceId, new long[]{System.currentTimeMillis(), data.timestamp});
+                    synchronized (observersLock) {
+                        allObservers.add(data);
+                    }
 
-                long now = System.currentTimeMillis();
-                synchronized (observersLock) {
-                    allObservers.removeIf(d -> {
-                        long[] ts = observerTimestamps.get(d.deviceId);
-                        return ts != null && now - ts[0] > 10000;
-                    });
-                }
+                    long cleanupTime = System.currentTimeMillis();
+                    synchronized (observersLock) {
+                        allObservers.removeIf(d -> {
+                            long[] ts = observerTimestamps.get(d.deviceId);
+                            return ts != null && cleanupTime - ts[0] > 10000;
+                        });
+                    }
+                });
             }
+        }
 
         @Override
-        public void onClientConnected(String clientId) {}
+        public void onClientConnected(String clientId) {
+            runOnUiThread(() -> connectionStatusText.setText("Connected (" + clientId + ")"));
+        }
 
         @Override
-        public void onClientDisconnected(String clientId) {}
+        public void onClientDisconnected(String clientId) {
+            runOnUiThread(() -> connectionStatusText.setText("Disconnected"));
+        }
 
         @Override
-        public void onConnectionStatusChanged(boolean connected, String status) {}
+        public void onConnectionStatusChanged(boolean connected, String status) {
+            runOnUiThread(() -> {
+                if (connected) {
+                    connectionStatusText.setText("WiFi Direct: " + status);
+                } else {
+                    connectionStatusText.setText("WiFi Direct: " + status);
+                }
+            });
+        }
     };
 
     @Override
@@ -204,13 +266,30 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
     }
 
     @Override
-    public void onLocationChanged(Location location) {}
+    public void onLocationChanged(Location location) {
+    }
+
+    private static class RocketInfo {
+        String id;
+        float[] position;
+        float[] velocity = new float[3];
+        long lastUpdate = 0;
+        List<float[]> positionHistory = new ArrayList<>();
+        List<Long> timeHistory = new ArrayList<>();
+
+        RocketInfo(String id) {
+            this.id = id;
+        }
+
+        float getSpeed() {
+            return (float) Math.sqrt(velocity[0]*velocity[0] + velocity[1]*velocity[1] + velocity[2]*velocity[2]);
+        }
+    }
 
     private class MapView extends View {
         private double centerLat = 0;
         private double centerLon = 0;
-        private float[] rocketPos;
-        private float[] rocketVel;
+        private Map<String, RocketInfo> rockets = new HashMap<>();
         private List<TrackingData> observers = new ArrayList<>();
         private static final double METERS_PER_DEG_LAT = 111320;
         private static final double SCALE = 100;
@@ -245,11 +324,10 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
             pathPaint.setAntiAlias(true);
         }
 
-        public void updatePositions(double myLat, double myLon, float[] rocketPos, float[] rocketVel, List<TrackingData> observers) {
+        public void updatePositions(double myLat, double myLon, Map<String, RocketInfo> rockets, List<TrackingData> observers) {
             this.centerLat = myLat;
             this.centerLon = myLon;
-            this.rocketPos = rocketPos;
-            this.rocketVel = rocketVel;
+            this.rockets = new HashMap<>(rockets);
             this.observers = new ArrayList<>(observers);
             invalidate();
         }
@@ -273,8 +351,11 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
                 drawObserver(canvas, cx, cy, obs, pixelsPerDegLat, pixelsPerDegLon);
             }
 
-            if (rocketPos != null && System.currentTimeMillis() - rocketLastUpdate < ROCKET_TIMEOUT_MS) {
-                drawRocketZone(canvas, cx, cy, pixelsPerDegLat, pixelsPerDegLon);
+            long now = System.currentTimeMillis();
+            for (RocketInfo rocket : rockets.values()) {
+                if (rocket.position != null && now - rocket.lastUpdate < ROCKET_TIMEOUT_MS) {
+                    drawRocket(canvas, cx, cy, rocket, pixelsPerDegLat, pixelsPerDegLon);
+                }
             }
         }
 
@@ -290,17 +371,15 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
             canvas.drawCircle(x, y, 15, observerPaint);
         }
 
-        private void drawRocketZone(Canvas canvas, float cx, float cy, double ppdLat, double ppdLon) {
-            double dLat = rocketPos[0] - centerLat;
-            double dLon = rocketPos[1] - centerLon;
+        private void drawRocket(Canvas canvas, float cx, float cy, RocketInfo rocket, double ppdLat, double ppdLon) {
+            double dLat = rocket.position[0] - centerLat;
+            double dLon = rocket.position[1] - centerLon;
             float rx = (float) (cx + dLon * ppdLon);
             float ry = (float) (cy - dLat * ppdLat);
 
             canvas.drawCircle(rx, ry, 25, rocketPaint);
 
-            if (rocketVel == null) return;
-
-            double speed = Math.sqrt(rocketVel[0]*rocketVel[0] + rocketVel[1]*rocketVel[1] + rocketVel[2]*rocketVel[2]);
+            float speed = rocket.getSpeed();
             if (speed < 1) return;
 
             double projectionTime = 60;
@@ -312,8 +391,8 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
             zonePath.addCircle(rx, ry, zoneRadiusPx, Path.Direction.CW);
             canvas.drawPath(zonePath, zonePaint);
 
-            double velLat = rocketVel[0] / METERS_PER_DEG_LAT;
-            double velLon = rocketVel[1] / (METERS_PER_DEG_LAT * Math.cos(Math.toRadians(centerLat)));
+            double velLat = rocket.velocity[0] / METERS_PER_DEG_LAT;
+            double velLon = rocket.velocity[1] / (METERS_PER_DEG_LAT * Math.cos(Math.toRadians(centerLat)));
             double dLatForward = velLat * projectionTime * 0.7;
             double dLonForward = velLon * projectionTime * 0.7;
             float fx = (float) (cx + (dLon + dLonForward) * ppdLon);

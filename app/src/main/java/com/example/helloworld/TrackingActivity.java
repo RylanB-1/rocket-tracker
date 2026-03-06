@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -27,6 +28,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.opencv.android.OpenCVLoader;
 import org.opencv.android.Utils;
@@ -35,7 +37,10 @@ import org.opencv.core.Mat;
 import org.opencv.core.MatOfPoint;
 import org.opencv.core.Scalar;
 import org.opencv.imgproc.Imgproc;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,11 +49,14 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     private static final String TAG = "TrackingActivity";
     private static final int GPS_PERMISSION_REQUEST = 1001;
     private static final int CAMERA_PERMISSION_REQUEST = 1002;
+    private static final int WIFI_PERMISSION_REQUEST = 1003;
 
     private PreviewView previewView;
     private TextView angleText;
     private TextView networkStatusText;
     private TextView triangulationText;
+    private TextView rocketsText;
+    private Button addRocketButton;
     private SensorManager sensorManager;
     private Sensor accelerometer;
     private Sensor magnetometer;
@@ -60,9 +68,6 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     private float roll = 0;
 
     private ExecutorService cameraExecutor;
-    private int[] rocketPosition = new int[2];
-    private boolean rocketDetected = false;
-    private boolean userConfirmedRocket = false;
 
     private float[] rayDirection = new float[3];
 
@@ -70,6 +75,9 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     private Triangulator triangulator;
     private Handler dataBroadcastHandler;
     private boolean isNetworkActive = false;
+
+    private Map<String, TrackedRocket> trackedRockets = new HashMap<>();
+    private String selectedRocketId = null;
 
     private KalmanTracker kalmanTracker;
     private MotionDetector motionDetector;
@@ -97,6 +105,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         angleText = findViewById(R.id.angleText);
         networkStatusText = findViewById(R.id.networkStatusText);
         triangulationText = findViewById(R.id.triangulationText);
+        rocketsText = findViewById(R.id.rocketsText);
+        addRocketButton = findViewById(R.id.addRocketButton);
 
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
@@ -115,13 +125,15 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         gpsTracker = new GPSTracker(this);
         gpsTracker.setListener(locationListener);
+
+        addRocketButton.setOnClickListener(v -> showAddRocketDialog());
+
         requestGPSPermission();
         requestCameraPermission();
+        requestWifiDirectPermission();
 
         dataBroadcastHandler = new Handler(Looper.getMainLooper());
         dataBroadcastHandler.postDelayed(broadcastRunnable, 100);
-
-        setupNetworkButtons();
 
         startCamera();
     }
@@ -139,6 +151,12 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
         } else {
             startCamera();
+        }
+    }
+
+    private void requestWifiDirectPermission() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.NEARBY_WIFI_DEVICES}, WIFI_PERMISSION_REQUEST);
         }
     }
 
@@ -173,108 +191,125 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         @Override
         public void onMotionDetected(float x, float y, float vx, float vy, long timestamp) {
             runOnUiThread(() -> {
-                if (!userConfirmedRocket) {
+                if (trackedRockets.isEmpty()) {
                     showRocketConfirmationDialog(x, y);
                 } else {
-                    kalmanTracker.update(x, y, timestamp);
-                    float[] pos = kalmanTracker.getPosition();
-                    float[] vel = kalmanTracker.getVelocity();
-                    rocketPosition[0] = (int) pos[0];
-                    rocketPosition[1] = (int) pos[1];
-                    currentVelX = vel[0];
-                    currentVelY = vel[1];
+                    TrackedRocket rocket = getSelectedRocket();
+                    if (rocket != null) {
+                        rocket.kalmanTracker.update(x, y, timestamp);
+                        float[] pos = rocket.kalmanTracker.getPosition();
+                        float[] vel = rocket.kalmanTracker.getVelocity();
+                        rocket.position[0] = (int) pos[0];
+                        rocket.position[1] = (int) pos[1];
+                        currentVelX = vel[0];
+                        currentVelY = vel[1];
+                        updateRocketsDisplay();
+                    }
                 }
             });
         }
     };
 
     private void showRocketConfirmationDialog(float x, float y) {
-        if (rocketDetected) return;
+        EditText input = new EditText(this);
+        input.setHint("Rocket name");
+        input.setText("Rocket " + (trackedRockets.size() + 1));
 
-        new AlertDialog.Builder(this)
-                .setTitle("Rocket Detected")
-                .setMessage("Motion detected at position (" + String.format("%.0f", x) + ", " + String.format("%.0f", y) + "). Is this a rocket?")
-                .setPositiveButton("Yes", (dialog, which) -> {
-                    userConfirmedRocket = true;
-                    rocketDetected = true;
-                    kalmanTracker.init(x, y, System.currentTimeMillis());
-                    Log.d(TAG, "User confirmed rocket tracking");
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("New Rocket Detected")
+                .setMessage("Motion detected at position (" + String.format("%.0f", x) + ", " + String.format("%.0f", y) + ")")
+                .setView(input)
+                .setPositiveButton("Track", (dialog, which) -> {
+                    String rocketName = input.getText().toString().trim();
+                    if (rocketName.isEmpty()) {
+                        rocketName = "Rocket " + (trackedRockets.size() + 1);
+                    }
+                    addNewRocket(rocketName, x, y);
                 })
-                .setNegativeButton("No", (dialog, which) -> {
-                    userConfirmedRocket = false;
-                    rocketDetected = false;
-                    kalmanTracker.stop();
-                    Log.d(TAG, "User rejected motion as rocket");
-                })
-                .setOnDismissListener(dialog -> {
+                .setNegativeButton("Ignore", (dialog, which) -> {
                 })
                 .show();
     }
 
-    private void setupNetworkButtons() {
-        LinearLayout networkLayout = new LinearLayout(this);
-        networkLayout.setOrientation(LinearLayout.HORIZONTAL);
-        networkLayout.setPadding(16, 16, 16, 16);
+    private void showAddRocketDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Rocket name");
+        input.setText("Rocket " + (trackedRockets.size() + 1));
 
-        EditText codeInput = new EditText(this);
-        codeInput.setHint("4-digit code");
-        codeInput.setWidth(300);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Add Rocket")
+                .setMessage("Enter a name for this rocket")
+                .setView(input)
+                .setPositiveButton("Add", (dialog, which) -> {
+                    String rocketName = input.getText().toString().trim();
+                    if (rocketName.isEmpty()) {
+                        rocketName = "Rocket " + (trackedRockets.size() + 1);
+                    }
+                    addNewRocket(rocketName, 0, 0);
+                })
+                .setNegativeButton("Cancel", (dialog, which) -> {
+                })
+                .show();
+    }
 
-        Button hostButton = new Button(this);
-        hostButton.setText("Host");
-        hostButton.setOnClickListener(v -> {
-            networkManager.startHost();
-            isNetworkActive = true;
-        });
+    private void addNewRocket(String name, float x, float y) {
+        String rocketId = UUID.randomUUID().toString().substring(0, 8);
+        TrackedRocket rocket = new TrackedRocket(rocketId, name);
+        
+        if (x > 0 && y > 0) {
+            rocket.kalmanTracker.init(x, y, System.currentTimeMillis());
+            rocket.isDetected = true;
+        }
+        
+        trackedRockets.put(rocketId, rocket);
+        selectedRocketId = rocketId;
+        updateRocketsDisplay();
+    }
 
-        Button joinButton = new Button(this);
-        joinButton.setText("Join");
-        joinButton.setOnClickListener(v -> {
-            String code = codeInput.getText().toString().trim();
-            if (code.length() == 4) {
-                networkManager.joinWithCode(code);
-                isNetworkActive = true;
-            } else {
-                networkStatusText.setText("Enter a 4-digit code");
+    private TrackedRocket getSelectedRocket() {
+        if (selectedRocketId != null) {
+            return trackedRockets.get(selectedRocketId);
+        }
+        return null;
+    }
+
+    private void updateRocketsDisplay() {
+        if (trackedRockets.isEmpty()) {
+            rocketsText.setText("No rockets detected");
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (TrackedRocket rocket : trackedRockets.values()) {
+                sb.append(rocket.name);
+                if (rocket.isDetected) {
+                    sb.append(" ✓");
+                }
+                sb.append("\n");
             }
-        });
-
-        Button disconnectButton = new Button(this);
-        disconnectButton.setText("Disconnect");
-        disconnectButton.setOnClickListener(v -> {
-            networkManager.stopAll();
-            isNetworkActive = false;
-            networkStatusText.setText("Disconnected");
-        });
-
-        networkLayout.addView(codeInput);
-        networkLayout.addView(hostButton);
-        networkLayout.addView(joinButton);
-        networkLayout.addView(disconnectButton);
-
-        LinearLayout mainLayout = findViewById(R.id.mainLayout);
-        mainLayout.addView(networkLayout, 0);
+            rocketsText.setText(sb.toString().trim());
+        }
     }
 
     private final Runnable broadcastRunnable = new Runnable() {
         @Override
         public void run() {
             if (isNetworkActive && networkManager.isConnected()) {
-                TrackingData data = new TrackingData(
-                        networkManager.getDeviceId(),
-                        rocketDetected,
-                        rayDirection,
-                        azimuth,
-                        pitch,
-                        roll,
-                        currentLat,
-                        currentLon,
-                        currentAlt,
-                        currentVelX,
-                        currentVelY,
-                        0f
-                );
-                networkManager.broadcastTrackingData(data);
+                for (TrackedRocket rocket : trackedRockets.values()) {
+                    TrackingData data = new TrackingData(
+                            rocket.id,
+                            networkManager.getDeviceId(),
+                            rocket.isDetected,
+                            rayDirection,
+                            azimuth,
+                            pitch,
+                            currentLat,
+                            currentLon,
+                            currentAlt,
+                            currentVelX,
+                            currentVelY,
+                            0f
+                    );
+                    networkManager.broadcastTrackingData(data);
+                }
 
                 float[] position = triangulator.getTriangulatedPosition();
                 updateTriangulationDisplay(position);
@@ -319,7 +354,10 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         @Override
         public void onConnectionStatusChanged(boolean connected, String status) {
-            runOnUiThread(() -> networkStatusText.setText(status));
+            runOnUiThread(() -> {
+                networkStatusText.setText(status);
+                isNetworkActive = connected;
+            });
         }
     };
 
@@ -352,7 +390,7 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
     }
 
     private void analyzeFrame(ImageProxy image) {
-        Bitmap bitmap = bitmapFromImage(image);
+        android.graphics.Bitmap bitmap = bitmapFromImage(image);
         motionDetector.processFrame(bitmap, System.currentTimeMillis());
         image.close();
     }
@@ -415,14 +453,15 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         sb.append(String.format("Pitch: %.1f deg\n", pitch));
         sb.append(String.format("Roll: %.1f deg\n\n", roll));
 
-        if (rocketDetected) {
+        TrackedRocket rocket = getSelectedRocket();
+        if (rocket != null && rocket.isDetected) {
             float viewWidth = previewView.getWidth();
             float viewHeight = previewView.getHeight();
 
             if (viewWidth <= 0 || viewHeight <= 0) return;
 
-            float normalizedX = (rocketPosition[0] / viewWidth) * 2 - 1;
-            float normalizedY = (rocketPosition[1] / viewHeight) * 2 - 1;
+            float normalizedX = (rocket.position[0] / viewWidth) * 2 - 1;
+            float normalizedY = (rocket.position[1] / viewHeight) * 2 - 1;
 
             float horizontalAngle = azimuth + normalizedX * 30;
             float verticalAngle = pitch - normalizedY * 20;
@@ -436,7 +475,7 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
             rayDirection[1] = (float) Math.sin(angleY);
             rayDirection[2] = (float) (Math.cos(angleY) * Math.cos(angleX));
 
-            sb.append("Rocket Detected!\n");
+            sb.append(rocket.name).append(" Detected!\n");
             sb.append(String.format("Horizontal: %.1f deg\n", horizontalAngle));
             sb.append(String.format("Vertical: %.1f deg\n\n", verticalAngle));
             sb.append("3D Ray (world coords):\n");
@@ -452,5 +491,18 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    private static class TrackedRocket {
+        String id;
+        String name;
+        int[] position = new int[2];
+        boolean isDetected = false;
+        KalmanTracker kalmanTracker = new KalmanTracker();
+
+        TrackedRocket(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
     }
 }

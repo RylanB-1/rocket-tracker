@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#1976D2</color>
+    <color name="primary_dark">#1565C0</color>
+    <color name="primary_light">#42A5F5</color>
+    <color name="accent">#FF5722</color>
+    <color name="accent_dark">#E64A19</color>
+    
+    <color name="background_light">#FAFAFA</color>
+    <color name="background_dark">#121212</color>
+    <color name="surface_light">#FFFFFF</color>
+    <color name="surface_dark">#1E1E1E</color>
+    
+    <color name="on_primary">#FFFFFF</color>
+    <color name="on_background_light">#212121</color>
+    <color name="on_background_dark">#FFFFFF</color>
+    
+    <color name="status_connected">#4CAF50</color>
+    <color name="status_disconnected">#F44336</color>
+    <color name="status_warning">#FF9800</color>
+    
+    <color name="rocket_detected">#F44336</color>
+    <color name="observer_marker">#4CAF50</color>
+    <color name="my_position">#2196F3</color>
+</resources>

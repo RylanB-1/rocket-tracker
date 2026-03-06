@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RocketTracker" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryDark">@color/primary_dark</item>
+        <item name="colorAccent">@color/accent</item>
+        <item name="android:colorBackground">@color/background_light</item>
+        <item name="colorSurface">@color/surface_light</item>
+        <item name="colorOnPrimary">@color/on_primary</item>
+        <item name="colorOnBackground">@color/on_background_light</item>
+        <item name="android:statusBarColor">@color/primary_dark</item>
+        <item name="android:navigationBarColor">@color/primary_dark</item>
+    </style>
+    
+    <style name="Theme.RocketTracker.Dark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/primary_light</item>
+        <item name="colorPrimaryDark">@color/primary</item>
+        <item name="colorAccent">@color/accent</item>
+        <item name="android:colorBackground">@color/background_dark</item>
+        <item name="colorSurface">@color/surface_dark</item>
+        <item name="colorOnPrimary">@color/on_primary</item>
+        <item name="colorOnBackground">@color/on_background_dark</item>
+        <item name="android:statusBarColor">@color/background_dark</item>
+        <item name="android:navigationBarColor">@color/background_dark</item>
+    </style>
+
+    <style name="Widget.RocketTracker.Button.Primary" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/primary</item>
+        <item name="android:textColor">@color/on_primary</item>
+    </style>
+    
+    <style name="Widget.RocketTracker.Button.Accent" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/accent</item>
+        <item name="android:textColor">@color/on_primary</item>
+    </style>
+    
+    <style name="Widget.RocketTracker.Card" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">@color/surface_light</item>
+        <item name="cardCornerRadius">12dp</item>
+        <item name="cardElevation">4dp</item>
+    </style>
+
+    <style name="TextAppearance.RocketTracker.Title" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:textColor">@color/on_background_light</item>
+    </style>
+    
+    <style name="TextAppearance.RocketTracker.Subtitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textColor">@color/on_background_light</item>
+    </style>
+    
+    <style name="TextAppearance.RocketTracker.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textColor">@color/on_background_light</item>
+    </style>
+</resources>

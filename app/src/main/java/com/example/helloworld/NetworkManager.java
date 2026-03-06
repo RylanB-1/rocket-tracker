@@ -1,5 +1,7 @@
 package com.example.helloworld;
 
+import android.content.Context;
+import android.net.wifi.p2p.WifiP2pDevice;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -18,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class NetworkManager {
     private static final String TAG = "NetworkManager";
@@ -37,6 +40,8 @@ public class NetworkManager {
     private ClientThread clientThread;
 
     private DiscoveryManager discoveryManager;
+    private WiFiDirectManager wifiDirectManager;
+    private Context appContext;
     private String hostIpAddress = "";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -64,8 +69,21 @@ public class NetworkManager {
         this.listener = listener;
     }
 
+    public void initialize(Context context) {
+        this.appContext = context.getApplicationContext();
+        
+        wifiDirectManager = new WiFiDirectManager(appContext);
+        wifiDirectManager.setListener(wifiDirectListener);
+        wifiDirectManager.initialize();
+    }
+
     public void startHost() {
         stopAll();
+        
+        if (wifiDirectManager != null) {
+            wifiDirectManager.createGroup();
+            wifiDirectManager.discoverPeers();
+        }
         
         discoveryManager = new DiscoveryManager();
         discoveryManager.setListener(discoveryListener);
@@ -81,10 +99,31 @@ public class NetworkManager {
         discoveryManager.setListener(discoveryListener);
         
         discoveryManager.startScan(code);
+        
+        if (wifiDirectManager != null) {
+            wifiDirectManager.discoverPeers();
+        }
+    }
+
+    public void connectToPeer(WifiP2pDevice device) {
+        if (wifiDirectManager != null) {
+            wifiDirectManager.connectToDevice(device);
+        }
+    }
+
+    public List<WifiP2pDevice> getAvailablePeers() {
+        if (wifiDirectManager != null) {
+            return wifiDirectManager.getPeers();
+        }
+        return new ArrayList<>();
     }
 
     public void stopAll() {
         try {
+            if (wifiDirectManager != null) {
+                wifiDirectManager.stopDiscovery();
+                wifiDirectManager.disconnect();
+            }
             if (discoveryManager != null) {
                 discoveryManager.stopAll();
             }
@@ -109,6 +148,9 @@ public class NetworkManager {
     public static synchronized void resetInstance() {
         if (instance != null) {
             instance.stopAll();
+            if (instance.wifiDirectManager != null) {
+                instance.wifiDirectManager.cleanup();
+            }
         }
         instance = null;
     }
@@ -167,7 +209,50 @@ public class NetworkManager {
         return "";
     }
 
-    private DiscoveryManager.DiscoveryListener discoveryListener = new DiscoveryManager.DiscoveryListener() {
+    private final WiFiDirectManager.WiFiDirectListener wifiDirectListener = new WiFiDirectManager.WiFiDirectListener() {
+        @Override
+        public void onPeersUpdated(List<WifiP2pDevice> peers) {
+            Log.d(TAG, "WiFi Direct peers updated: " + peers.size());
+        }
+
+        @Override
+        public void onConnectionChanged(boolean connected, boolean isGroupOwner, String groupOwnerAddress) {
+            mainHandler.post(() -> {
+                if (connected) {
+                    String status = isGroupOwner ? "Hosting (WiFi Direct)" : "Connected to GO: " + groupOwnerAddress;
+                    if (listener != null) {
+                        listener.onConnectionStatusChanged(true, status);
+                    }
+                    
+                    if (isGroupOwner) {
+                        startServer();
+                    } else if (!groupOwnerAddress.isEmpty() && !groupOwnerAddress.equals("self")) {
+                        connectToHost(groupOwnerAddress);
+                    }
+                } else {
+                    if (listener != null) {
+                        listener.onConnectionStatusChanged(false, "WiFi Direct disconnected");
+                    }
+                }
+            });
+        }
+
+        @Override
+        public void onThisDeviceChanged(WifiP2pDevice device) {
+            Log.d(TAG, "This device changed: " + device.deviceName + " - " + device.status);
+        }
+
+        @Override
+        public void onError(String error) {
+            mainHandler.post(() -> {
+                if (listener != null) {
+                    listener.onConnectionStatusChanged(false, error);
+                }
+            });
+        }
+    };
+
+    private final DiscoveryManager.DiscoveryListener discoveryListener = new DiscoveryManager.DiscoveryListener() {
         @Override
         public void onHostCreated(String code, String ip) {
             Log.d(TAG, "Host created with code: " + code);

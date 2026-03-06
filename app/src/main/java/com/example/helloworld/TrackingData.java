@@ -2,6 +2,7 @@ package com.example.helloworld;
 
 public class TrackingData {
     public String deviceId;
+    public String rocketId;
     public long timestamp;
     public boolean rocketDetected;
     public float rayX;
@@ -19,7 +20,8 @@ public class TrackingData {
 
     public TrackingData() {}
 
-    public TrackingData(String deviceId, boolean rocketDetected, float[] rayDirection, float azimuth, float pitch, float roll, double latitude, double longitude, double altitude, float velocityX, float velocityY, float velocityZ) {
+    public TrackingData(String rocketId, String deviceId, boolean rocketDetected, float[] rayDirection, float azimuth, float pitch, double latitude, double longitude, double altitude, float velocityX, float velocityY, float velocityZ) {
+        this.rocketId = rocketId;
         this.deviceId = deviceId;
         this.timestamp = System.currentTimeMillis();
         this.rocketDetected = rocketDetected;
@@ -30,7 +32,7 @@ public class TrackingData {
         }
         this.azimuth = azimuth;
         this.pitch = pitch;
-        this.roll = roll;
+        this.roll = 0;
         this.latitude = latitude;
         this.longitude = longitude;
         this.altitude = altitude;

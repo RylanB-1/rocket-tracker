@@ -5,56 +5,49 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import com.google.android.material.card.MaterialCardView;
 
-public class MainActivity extends Activity {
-    private LinearLayout connectionLayout;
-    private LinearLayout connectedLayout;
+public class MainActivity extends AppCompatActivity {
+    private MaterialCardView connectionCard;
+    private MaterialCardView connectedCard;
     private TextView statusText;
+    private TextView sessionCodeText;
+    private TextView connectedDevicesText;
     private EditText codeInput;
     private NetworkManager networkManager;
     private Handler mainHandler;
     private String hostCode = "";
+    private int connectedCount = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
         
         mainHandler = new Handler(Looper.getMainLooper());
         
         networkManager = NetworkManager.getInstance();
+        networkManager.initialize(this);
         networkManager.setListener(networkListener);
 
-        connectionLayout = new LinearLayout(this);
-        connectionLayout.setOrientation(LinearLayout.VERTICAL);
-        connectionLayout.setPadding(50, 50, 50, 50);
+        connectionCard = findViewById(R.id.connectionCard);
+        connectedCard = findViewById(R.id.connectedCard);
+        statusText = findViewById(R.id.statusText);
+        sessionCodeText = findViewById(R.id.sessionCodeText);
+        connectedDevicesText = findViewById(R.id.connectedDevicesText);
+        codeInput = findViewById(R.id.codeInput);
 
-        TextView title = new TextView(this);
-        title.setText("Rocket Tracker - Connection");
-        title.setTextSize(24);
-        connectionLayout.addView(title);
-
-        statusText = new TextView(this);
-        statusText.setText("Not connected");
-        statusText.setTextSize(16);
-        connectionLayout.addView(statusText);
-
-        codeInput = new EditText(this);
-        codeInput.setHint("Enter 4-digit code to join");
-        connectionLayout.addView(codeInput);
-
-        Button hostButton = new Button(this);
-        hostButton.setText("Host Session");
+        Button hostButton = findViewById(R.id.hostButton);
         hostButton.setOnClickListener(v -> {
             networkManager.startHost();
         });
-        connectionLayout.addView(hostButton);
 
-        Button joinButton = new Button(this);
-        joinButton.setText("Join Session");
+        Button joinButton = findViewById(R.id.joinButton);
         joinButton.setOnClickListener(v -> {
             String code = codeInput.getText().toString().trim();
             if (code.length() == 4) {
@@ -63,63 +56,42 @@ public class MainActivity extends Activity {
                 statusText.setText("Enter a 4-digit code");
             }
         });
-        connectionLayout.addView(joinButton);
 
-        connectedLayout = new LinearLayout(this);
-        connectedLayout.setOrientation(LinearLayout.VERTICAL);
-        connectedLayout.setPadding(50, 50, 50, 50);
-        connectedLayout.setVisibility(android.view.View.GONE);
-
-        TextView connectedTitle = new TextView(this);
-        connectedTitle.setText("Connected!");
-        connectedTitle.setTextSize(24);
-        connectedLayout.addView(connectedTitle);
-
-        Button trackButton = new Button(this);
-        trackButton.setText("Start Tracking Mode");
-        trackButton.setTextSize(20);
+        Button trackButton = findViewById(R.id.trackButton);
         trackButton.setOnClickListener(v -> {
             Intent intent = new Intent(this, TrackingActivity.class);
             startActivity(intent);
         });
-        connectedLayout.addView(trackButton);
 
-        Button navigateButton = new Button(this);
-        navigateButton.setText("Start Navigation Mode");
-        navigateButton.setTextSize(20);
+        Button navigateButton = findViewById(R.id.navigateButton);
         navigateButton.setOnClickListener(v -> {
             Intent intent = new Intent(this, NavigationActivity.class);
             startActivity(intent);
         });
-        connectedLayout.addView(navigateButton);
 
-        Button disconnectButton = new Button(this);
-        disconnectButton.setText("Disconnect");
-        disconnectButton.setTextSize(16);
+        Button disconnectButton = findViewById(R.id.disconnectButton);
         disconnectButton.setOnClickListener(v -> {
             networkManager.stopAll();
             NetworkManager.resetInstance();
             showConnectionLayout();
         });
-        connectedLayout.addView(disconnectButton);
-
-        setContentView(connectionLayout);
     }
 
     private void showConnectedLayout() {
         runOnUiThread(() -> {
-            connectionLayout.setVisibility(android.view.View.GONE);
-            connectedLayout.setVisibility(android.view.View.VISIBLE);
-            setContentView(connectedLayout);
+            connectionCard.setVisibility(View.GONE);
+            connectedCard.setVisibility(View.VISIBLE);
+            sessionCodeText.setText("Code: " + hostCode);
+            connectedDevicesText.setText(connectedCount + " observers connected");
         });
     }
 
     private void showConnectionLayout() {
         runOnUiThread(() -> {
-            connectedLayout.setVisibility(android.view.View.GONE);
-            connectionLayout.setVisibility(android.view.View.VISIBLE);
-            statusText.setText("Not connected");
-            setContentView(connectionLayout);
+            connectedCard.setVisibility(View.GONE);
+            connectionCard.setVisibility(View.VISIBLE);
+            statusText.setText("Enter a 4-digit code to join");
+            codeInput.setText("");
         });
     }
 
@@ -130,12 +102,20 @@ public class MainActivity extends Activity {
 
         @Override
         public void onClientConnected(String clientId) {
-            mainHandler.post(() -> statusText.setText("Client connected: " + clientId));
+            connectedCount++;
+            mainHandler.post(() -> {
+                statusText.setText("Client connected: " + clientId);
+                connectedDevicesText.setText(connectedCount + " observers connected");
+            });
         }
 
         @Override
         public void onClientDisconnected(String clientId) {
-            mainHandler.post(() -> statusText.setText("Client disconnected: " + clientId));
+            connectedCount--;
+            mainHandler.post(() -> {
+                statusText.setText("Client disconnected: " + clientId);
+                connectedDevicesText.setText(connectedCount + " observers connected");
+            });
         }
 
         @Override
