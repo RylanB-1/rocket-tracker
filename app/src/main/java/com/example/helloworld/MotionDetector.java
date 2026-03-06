@@ -83,7 +83,7 @@ public class MotionDetector {
         if (previousFrame != null) {
             previousFrame.release();
         }
-        previousFrame = grayPrevious;
+        previousFrame = currentFrame;
         grayPrevious = gray;
         currentFrame.release();
     }

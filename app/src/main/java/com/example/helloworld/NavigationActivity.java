@@ -49,6 +49,7 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
 
     private List<TrackingData> allObservers = new ArrayList<>();
     private ConcurrentHashMap<String, long[]> observerTimestamps = new ConcurrentHashMap<>();
+    private final Object observersLock = new Object();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -133,41 +134,46 @@ public class NavigationActivity extends AppCompatActivity implements LocationLis
                 float[] newPos = new float[]{(float) data.latitude, (float) data.longitude, (float) data.altitude};
                 long now = System.currentTimeMillis();
 
-                if (rocketPosition != null && !positionHistory.isEmpty()) {
-                    long prevTime = timeHistory.get(timeHistory.size() - 1);
-                    double dt = (now - prevTime) / 1000.0;
-                    if (dt > 0) {
-                        float[] vel = new float[]{
-                            (float) ((newPos[0] - rocketPosition[0]) / dt * 111320),
-                            (float) ((newPos[1] - rocketPosition[1]) / dt * 111320 * Math.cos(Math.toRadians(rocketPosition[0]))),
-                            (float) ((newPos[2] - rocketPosition[2]) / dt)
-                        };
-                        rocketVelocity[0] = (rocketVelocity[0] * 0.7f + vel[0] * 0.3f);
-                        rocketVelocity[1] = (rocketVelocity[1] * 0.7f + vel[1] * 0.3f);
-                        rocketVelocity[2] = (rocketVelocity[2] * 0.7f + vel[2] * 0.3f);
+                synchronized (observersLock) {
+                    if (rocketPosition != null && !positionHistory.isEmpty()) {
+                        long prevTime = timeHistory.get(timeHistory.size() - 1);
+                        double dt = (now - prevTime) / 1000.0;
+                        if (dt > 0.01) {
+                            float[] vel = new float[]{
+                                (float) ((newPos[0] - rocketPosition[0]) / dt * 111320),
+                                (float) ((newPos[1] - rocketPosition[1]) / dt * 111320 * Math.cos(Math.toRadians(rocketPosition[0]))),
+                                (float) ((newPos[2] - rocketPosition[2]) / dt)
+                            };
+                            rocketVelocity[0] = (rocketVelocity[0] * 0.7f + vel[0] * 0.3f);
+                            rocketVelocity[1] = (rocketVelocity[1] * 0.7f + vel[1] * 0.3f);
+                            rocketVelocity[2] = (rocketVelocity[2] * 0.7f + vel[2] * 0.3f);
+                        }
+                    }
+
+                    rocketPosition = newPos;
+                    rocketLastUpdate = now;
+
+                    positionHistory.add(newPos);
+                    timeHistory.add(now);
+                    while (positionHistory.size() > HISTORY_SIZE) {
+                        positionHistory.remove(0);
+                        timeHistory.remove(0);
                     }
                 }
 
-                rocketPosition = newPos;
-                rocketLastUpdate = now;
+                observerTimestamps.put(data.deviceId, new long[]{System.currentTimeMillis(), data.timestamp});
+                synchronized (observersLock) {
+                    allObservers.add(data);
+                }
 
-                positionHistory.add(newPos);
-                timeHistory.add(now);
-                while (positionHistory.size() > HISTORY_SIZE) {
-                    positionHistory.remove(0);
-                    timeHistory.remove(0);
+                long now = System.currentTimeMillis();
+                synchronized (observersLock) {
+                    allObservers.removeIf(d -> {
+                        long[] ts = observerTimestamps.get(d.deviceId);
+                        return ts != null && now - ts[0] > 10000;
+                    });
                 }
             }
-
-            observerTimestamps.put(data.deviceId, new long[]{System.currentTimeMillis(), data.timestamp});
-            allObservers.add(data);
-
-            long now = System.currentTimeMillis();
-            allObservers.removeIf(d -> {
-                long[] ts = observerTimestamps.get(d.deviceId);
-                return ts != null && now - ts[0] > 10000;
-            });
-        }
 
         @Override
         public void onClientConnected(String clientId) {}

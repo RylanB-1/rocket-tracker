@@ -15,10 +15,11 @@ public class TrackingData {
     public double altitude;
     public float velocityX;
     public float velocityY;
+    public float velocityZ;
 
     public TrackingData() {}
 
-    public TrackingData(String deviceId, boolean rocketDetected, float[] rayDirection, float azimuth, float pitch, float roll, double latitude, double longitude, double altitude, float velocityX, float velocityY) {
+    public TrackingData(String deviceId, boolean rocketDetected, float[] rayDirection, float azimuth, float pitch, float roll, double latitude, double longitude, double altitude, float velocityX, float velocityY, float velocityZ) {
         this.deviceId = deviceId;
         this.timestamp = System.currentTimeMillis();
         this.rocketDetected = rocketDetected;
@@ -35,6 +36,7 @@ public class TrackingData {
         this.altitude = altitude;
         this.velocityX = velocityX;
         this.velocityY = velocityY;
+        this.velocityZ = velocityZ;
     }
 
     public float[] getRayDirection() {

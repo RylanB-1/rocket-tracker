@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
 public class TrackingActivity extends AppCompatActivity implements SensorEventListener {
     private static final String TAG = "TrackingActivity";
     private static final int GPS_PERMISSION_REQUEST = 1001;
+    private static final int CAMERA_PERMISSION_REQUEST = 1002;
 
     private PreviewView previewView;
     private TextView angleText;
@@ -115,6 +116,7 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         gpsTracker = new GPSTracker(this);
         gpsTracker.setListener(locationListener);
         requestGPSPermission();
+        requestCameraPermission();
 
         dataBroadcastHandler = new Handler(Looper.getMainLooper());
         dataBroadcastHandler.postDelayed(broadcastRunnable, 100);
@@ -132,6 +134,14 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         }
     }
 
+    private void requestCameraPermission() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
+        } else {
+            startCamera();
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -140,6 +150,12 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
                 gpsTracker.startTracking();
             } else {
                 Log.w(TAG, "GPS permission denied");
+            }
+        } else if (requestCode == CAMERA_PERMISSION_REQUEST) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startCamera();
+            } else {
+                Log.w(TAG, "Camera permission denied");
             }
         }
     }
@@ -255,7 +271,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
                         currentLon,
                         currentAlt,
                         currentVelX,
-                        currentVelY
+                        currentVelY,
+                        0f
                 );
                 networkManager.broadcastTrackingData(data);
 
@@ -401,6 +418,8 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
         if (rocketDetected) {
             float viewWidth = previewView.getWidth();
             float viewHeight = previewView.getHeight();
+
+            if (viewWidth <= 0 || viewHeight <= 0) return;
 
             float normalizedX = (rocketPosition[0] / viewWidth) * 2 - 1;
             float normalizedY = (rocketPosition[1] / viewHeight) * 2 - 1;

@@ -70,6 +70,7 @@ public class KalmanTracker {
         private float q = 1.0f;
         private float r = 10.0f;
         private float p = 1.0f;
+        private float lastDt = 1.0f / 30.0f;
 
         public void init(float position) {
             this.x = position;
@@ -79,19 +80,15 @@ public class KalmanTracker {
 
         public void predict(float dt) {
             x = x + v * dt;
-            v = v;
             p = p + dt * dt * q;
+            lastDt = dt;
         }
 
         public void update(float measurement) {
             float k = p / (p + r);
             x = x + k * (measurement - x);
             p = (1 - k) * p;
-            v = (x - v) / (dtSafe());
-        }
-
-        private float dtSafe() {
-            return 1.0f / 30.0f;
+            v = (x - v) / (Math.abs(lastDt) > 0.001f ? lastDt : 1.0f / 30.0f);
         }
 
         public float getPosition() {

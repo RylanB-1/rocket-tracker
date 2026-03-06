@@ -11,18 +11,24 @@ public class Triangulator {
     private static final int RANSAC_ITERATIONS = 100;
     private static final float RANSAC_THRESHOLD = 10.0f;
 
-    private List<TrackingData> recentData = new ArrayList<>();
+    private final List<TrackingData> recentData = new ArrayList<>();
+    private final Object dataLock = new Object();
 
     public void addTrackingData(TrackingData data) {
         long now = System.currentTimeMillis();
-        recentData.removeIf(d -> now - d.timestamp > DATA_TIMEOUT_MS);
-        if (data.rocketDetected) {
-            recentData.add(data);
+        synchronized (dataLock) {
+            recentData.removeIf(d -> now - d.timestamp > DATA_TIMEOUT_MS);
+            if (data.rocketDetected) {
+                recentData.add(data);
+            }
         }
     }
 
     public float[] getTriangulatedPosition() {
-        List<TrackingData> detections = new ArrayList<>(recentData);
+        List<TrackingData> detections;
+        synchronized (dataLock) {
+            detections = new ArrayList<>(recentData);
+        }
         detections.removeIf(d -> !d.rocketDetected);
 
         if (detections.size() < 2) {
@@ -268,18 +274,22 @@ public class Triangulator {
 
     public int getConnectedCount() {
         long now = System.currentTimeMillis();
-        recentData.removeIf(d -> now - d.timestamp > DATA_TIMEOUT_MS);
-        return recentData.size();
+        synchronized (dataLock) {
+            recentData.removeIf(d -> now - d.timestamp > DATA_TIMEOUT_MS);
+            return recentData.size();
+        }
     }
 
     public List<TrackingData> getRecentData() {
         long now = System.currentTimeMillis();
-        List<TrackingData> valid = new ArrayList<>();
-        for (TrackingData d : recentData) {
-            if (now - d.timestamp < DATA_TIMEOUT_MS) {
-                valid.add(d);
+        synchronized (dataLock) {
+            List<TrackingData> valid = new ArrayList<>();
+            for (TrackingData d : recentData) {
+                if (now - d.timestamp < DATA_TIMEOUT_MS) {
+                    valid.add(d);
+                }
             }
+            return valid;
         }
-        return valid;
     }
 }
