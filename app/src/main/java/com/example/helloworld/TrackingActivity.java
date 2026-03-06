@@ -103,7 +103,7 @@ public class TrackingActivity extends AppCompatActivity implements SensorEventLi
 
         cameraExecutor = Executors.newSingleThreadExecutor();
 
-        networkManager = new NetworkManager();
+        networkManager = NetworkManager.getInstance();
         networkManager.setListener(networkListener);
 
         triangulator = new Triangulator();

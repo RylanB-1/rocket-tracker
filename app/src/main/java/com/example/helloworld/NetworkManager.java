@@ -22,6 +22,7 @@ import java.util.UUID;
 public class NetworkManager {
     private static final String TAG = "NetworkManager";
     private static final int DEFAULT_PORT = 9876;
+    private static NetworkManager instance;
 
     private final Gson gson = new GsonBuilder().create();
     private final String deviceId = UUID.randomUUID().toString().substring(0, 8);
@@ -40,6 +41,13 @@ public class NetworkManager {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private TrackingDataListener listener;
+
+    public static synchronized NetworkManager getInstance() {
+        if (instance == null) {
+            instance = new NetworkManager();
+        }
+        return instance;
+    }
 
     public interface TrackingDataListener {
         void onTrackingDataReceived(TrackingData data);
@@ -96,6 +104,13 @@ public class NetworkManager {
         serverThread = null;
         clientThread = null;
         discoveryManager = null;
+    }
+
+    public static synchronized void resetInstance() {
+        if (instance != null) {
+            instance.stopAll();
+        }
+        instance = null;
     }
 
     private void startServer() {
