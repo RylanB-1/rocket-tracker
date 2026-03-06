@@ -55,7 +55,7 @@ dependencies {
     implementation "androidx.camera:camera-view:$camerax_version"
 
     // OpenCV
-    implementation project(':opencv')
+    implementation 'org.opencv:opencv:4.9.0'
 
     // JSON
     implementation 'com.google.code.gson:gson:2.10.1'

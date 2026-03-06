@@ -16,5 +16,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "HelloWorld"
 include ':app'
-include ':opencv'
-project(':opencv').projectDir = new File('opencv/sdk')
